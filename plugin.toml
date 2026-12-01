@@ -1,0 +1,19 @@
+# OpenIDEA icon theme plugin: Material Icon Theme.
+# Ported from https://github.com/material-extensions/vscode-material-icon-theme (MIT).
+# Data only: no wasm, no capabilities, no build step.
+id = "journeybyte.material-icon-theme"
+name = "Material Icon Theme"
+version = "5.40.0"
+description = "Material file and folder icons ported from the VS Code Material Icon Theme: 1256 icons covering 1391 extensions, 2156 file names and 4674 folder names."
+authors = ["Material Extensions", "OpenIDEA port"]
+license = "MIT"
+change-notes = "5.40.0 — Initial port of upstream 5.40.0: full file, extension and folder icon set, light/dark variants kept as separate definitions."
+icon = "icons/icon.svg"
+icon-dark = "icons/icon_dark.svg"
+engines.openidea = "^1.2"
+categories = ["icon-themes"]
+
+[[contributes.iconThemes]]
+id = "material"
+label = "Material Icon Theme"
+path = "icons/theme.json"

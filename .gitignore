@@ -1,0 +1,5 @@
+*.oiplugin
+mat/
+mat.vsix
+__pycache__/
+*.pyc
