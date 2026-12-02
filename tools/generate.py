@@ -257,6 +257,23 @@ def _pattern_cost(pattern: str) -> int:
     return seq(list(sre.parse(pattern, 0)))
 
 
+def path_pattern(literal: str) -> str:
+    """Build a path regex that OpenIDEA's bucketed matcher will actually consult.
+
+    `src/ui/patternIndex.ts` files every pattern under a bucket key derived from
+    the last top-level `\\.` in its source, and `find()` only looks that bucket up
+    by the name's own extension. A subject whose basename has no dot
+    (`.github/workflows`, `.config/releaserc`) would be filed under `workflows` /
+    `releaserc` and never tested, so its icon would vanish silently. Writing
+    `[.]` keeps the dot out of the top-level scan, which drops the pattern into
+    the generic bucket that is always consulted.
+    """
+    body = re_escape(literal)
+    if "." not in literal.rsplit("/", 1)[-1]:
+        body = body.replace("\\.", "[.]")
+    return f"(?:^|/){body}$"
+
+
 def pattern_error(pattern: str) -> str | None:
     """Return why OpenIDEA would refuse this pattern, or None."""
     if len(pattern) > MAX_PATTERN_LEN:
@@ -362,7 +379,7 @@ def main() -> int:
                 literal = key.replace("\\", "/").strip("/").lower()
                 if literal:
                     path_patterns.append({
-                        "pattern": f"(?:^|/){re_escape(literal)}$",
+                        "pattern": path_pattern(literal),
                         "icon": icon,
                         "target": target,
                         "path": True,
