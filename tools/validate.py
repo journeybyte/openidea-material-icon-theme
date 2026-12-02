@@ -26,6 +26,8 @@ from generate import (  # noqa: E402
     MAX_ICONS, MAX_MAPPINGS, MAX_SVG, ICON_ID_RE, pattern_error, sanitize_svg,
 )
 
+MAX_PLUGIN_ICON = 16 << 10
+
 THEME_FIELDS = {
     "iconDefinitions", "file", "folder", "folderExpanded", "folderOpen",
     "fileExtensions", "fileNames", "folderNames", "patterns", "overrides",
@@ -57,7 +59,7 @@ def check(root: Path) -> None:
     if "icon-themes" not in (manifest.get("categories") or []):
         warnings.append("manifest: categories should contain 'icon-themes'")
 
-    # plugin icons
+    # plugin icons: 16 KiB, not the 64 KiB allowed for a single theme icon
     for key in ("icon", "icon-dark"):
         rel = manifest.get(key)
         if not rel:
@@ -67,6 +69,8 @@ def check(root: Path) -> None:
             err(f"{key}: path escapes the package")
         elif not p.exists():
             err(f"{key}: missing file {rel}")
+        elif p.stat().st_size > MAX_PLUGIN_ICON:
+            err(f"{key}: larger than {MAX_PLUGIN_ICON >> 10} KiB")
         else:
             try:
                 sanitize_svg(p.read_text(encoding="utf-8"), where=str(p))
@@ -119,7 +123,7 @@ def check_theme(root: Path, theme_path: Path, theme: dict) -> None:
                 err(f"icon {icon_id}: {e}")
                 continue
             if clean != p.read_text(encoding="utf-8"):
-                warnings.append(f"icon {icon_id}: not sanitised ({p.name})")
+                err(f"icon {icon_id}: not sanitised ({p.name})")
 
     wanted = defs.keys()
     for icon_id, decl in defs.items():
@@ -154,6 +158,11 @@ def check_theme(root: Path, theme_path: Path, theme: dict) -> None:
         reason = pattern_error(pattern)
         if reason:
             err(f"pattern {pattern!r}: {reason}")
+        if rule.get("target") not in (None, "file", "folder"):
+            err(f"pattern {pattern!r}: unknown target {rule['target']!r}")
+        group = rule.get("group")
+        if group and group not in (theme.get("groups") or {}):
+            err(f"pattern {pattern!r}: unknown group {group!r}")
         if rule.get("openIcon"):
             if rule.get("target") != "folder":
                 err(f"pattern {pattern!r}: openIcon is only for folder patterns")

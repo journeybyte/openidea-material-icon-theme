@@ -53,9 +53,12 @@ patternunits patterncontentunits patterntransform clippathunits maskunits maskco
 preserveaspectratio style href xlink:href xmlns xmlns:xlink version font-family font-size
 font-weight text-anchor dominant-baseline letter-spacing display visibility color filter
 in in2 result stddeviation dx dy mode operator values type flood-color flood-opacity
-k1 k2 k3 k4
+k1 k2 k3 k4 filterunits primitiveunits vector-effect shape-rendering isolation mix-blend-mode
 """.split())
 UNSAFE = ("javascript:", "expression(", "@import", "image(", "image-set(", "src(")
+# A `&` that is not one of the five XML entities or a numeric reference makes the
+# document unparseable; OpenIDEA's XML reader fails on it rather than guessing.
+BARE_AMP = re.compile(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)")
 
 TAG_RE = re.compile(r"<([A-Za-z][\w:.-]*)((?:[^>\"']|\"[^\"]*\"|'[^']*')*?)(/?)>", re.S)
 ATTR_RE = re.compile(r"([A-Za-z_:][\w:.-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
@@ -65,15 +68,26 @@ class SanitizeError(Exception):
     pass
 
 
+DROPPED_ATTRS: dict[str, int] = {}
+
+
 def _attr_ok(name: str, value: str) -> bool:
     key = name.lower()
     if key.startswith("on"):
         raise SanitizeError(f"event handler {name} is not allowed")
     if key in ("href", "xlink:href"):
-        return value.startswith("#")
+        # An external reference is refused by OpenIDEA and dropping it would leave
+        # a <use> pointing at nothing, so the icon would silently lose artwork.
+        if not value.startswith("#"):
+            raise SanitizeError(f"{name} may only reference a local fragment")
+        return True
     if key in ("xmlns", "xmlns:xlink"):
         return True
     if key not in ATTRIBUTES and not key.startswith(("data-", "aria-")):
+        # OpenIDEA refuses an unknown attribute, so it cannot be emitted. Count it
+        # instead of dropping it silently: `image-rendering` and friends are real
+        # upstream attributes that simply have no place in the target format.
+        DROPPED_ATTRS[name] = DROPPED_ATTRS.get(name, 0) + 1
         return False
     low = value.lower()
     if any(token in low for token in UNSAFE) or "\\" in value:
@@ -102,6 +116,8 @@ def sanitize_svg(src: str, where: str = "") -> str:
             if text.strip() and not stack:
                 raise SanitizeError("text outside the <svg> element")
             if not skip:
+                if BARE_AMP.search(text):
+                    raise SanitizeError("a bare '&' in text is not valid XML")
                 out.append(text)
             break
         if lt > pos:
@@ -109,6 +125,8 @@ def sanitize_svg(src: str, where: str = "") -> str:
             if text.strip() and not stack:
                 raise SanitizeError("text outside the <svg> element")
             if not skip:
+                if BARE_AMP.search(text):
+                    raise SanitizeError("a bare '&' in text is not valid XML")
                 out.append(text)
         if src.startswith("<!--", lt):
             end = src.find("-->", lt)
@@ -168,10 +186,15 @@ def sanitize_svg(src: str, where: str = "") -> str:
             raise SanitizeError(f"<{raw_name}> is not allowed")
 
         kept: list[str] = []
+        seen_attrs: set[str] = set()
         for attr in ATTR_RE.finditer(body):
             key = attr.group(1)
             value = attr.group(2) if attr.group(2) is not None else attr.group(3)
-            if ":" in key and key.lower() not in ("xlink:href", "xmlns:xlink"):
+            low = key.lower()
+            if low in seen_attrs:
+                raise SanitizeError(f"duplicate attribute {key}")
+            seen_attrs.add(low)
+            if ":" in key and low not in ("xlink:href", "xmlns:xlink"):
                 continue  # inkscape:*, xml:space, sodipodi:*
             if not _attr_ok(key, value):
                 continue
@@ -407,22 +430,23 @@ def main() -> int:
 
     # Hand-maintained additions; upstream mappings always win.
     added = {"ext": 0, "name": 0, "folder": 0}
-    for key, icon in (extra.get("fileExtensions") or {}).items():
-        if icon in defs and key.lower() not in theme["fileExtensions"]:
-            theme["fileExtensions"][key.lower()] = icon
-            added["ext"] += 1
-    for key, icon in (extra.get("fileNames") or {}).items():
-        if icon in defs and key.lower() not in theme["fileNames"]:
-            theme["fileNames"][key.lower()] = icon
-            added["name"] += 1
-    for key, icon in (extra.get("folderNames") or {}).items():
-        if icon in defs and key.lower() not in theme["folderNames"]:
-            theme["folderNames"][key.lower()] = icon
-            added["folder"] += 1
+    refused: list[str] = []
+
+    def add_extra(section: str, bucket: str, table: dict, target: dict) -> None:
+        for key, icon in table.items():
+            if icon not in defs:
+                refused.append(f"extra.{section} {key!r}: unknown icon {icon!r}")
+                continue
+            if key.lower() not in target:
+                target[key.lower()] = icon
+                added[bucket] += 1
+
+    add_extra("fileExtensions", "ext", extra.get("fileExtensions") or {}, theme["fileExtensions"])
+    add_extra("fileNames", "name", extra.get("fileNames") or {}, theme["fileNames"])
+    add_extra("folderNames", "folder", extra.get("folderNames") or {}, theme["folderNames"])
 
     patterns: list[dict[str, object]] = []
     seen: set[tuple[str, str, bool]] = set()
-    refused: list[str] = []
 
     def add_pattern(rule: dict[str, object], *, strict: bool = False) -> bool:
         pattern = str(rule.get("pattern", ""))
@@ -479,11 +503,14 @@ def main() -> int:
           f"folderNames={len(theme['folderNames'])} patterns={len(patterns)} mappings={mappings}")
     print(f"added: +{added['ext']} extensions, +{added['name']} fileNames, +{added['folder']} folderNames")
     print(f"path keys recovered as patterns: {dropped['key']} (unusable icons: {dropped['icon']})")
+    if DROPPED_ATTRS:
+        summary = ", ".join(f"{k} x{v}" for k, v in sorted(DROPPED_ATTRS.items(), key=lambda kv: -kv[1]))
+        print(f"SVG attributes not in the target allow-list (dropped): {summary}")
     if len(defs) > MAX_ICONS or mappings > MAX_MAPPINGS:
         print("exceeds OpenIDEA limits", file=sys.stderr)
         return 1
     if refused:
-        print(f"{len(refused)} hand-written pattern(s) in tools/extra.json would be refused by OpenIDEA",
+        print(f"{len(refused)} hand-written rule(s) in tools/extra.json would be refused by OpenIDEA",
               file=sys.stderr)
         for line in refused:
             print(f"  {line}", file=sys.stderr)
