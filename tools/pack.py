@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_KEY = ROOT.parent / "openidea-dracula-publish" / "journeybyte.key"
+DEFAULT_KEY = ROOT.parent / "openidea-release" / "journeybyte.key"
 EXTRA = [Path("LICENSE"), Path("README.md"), Path("README.zh-CN.md")]
 
 
