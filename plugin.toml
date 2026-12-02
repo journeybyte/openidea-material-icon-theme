@@ -4,7 +4,7 @@
 id = "journeybyte.material-icon-theme"
 name = "Material Icon Theme"
 version = "5.40.1"
-description = "Material file and folder icons ported from the VS Code Material Icon Theme: 1256 icons, 1440 extensions, 1952 file names, 4649 folder names and 244 path/family rules."
+description = "Material file and folder icons ported from the VS Code Material Icon Theme: 1256 icons, 1440 extensions, 1952 file names, 4649 folder names and 245 path/family rules."
 authors = ["Material Extensions", "OpenIDEA port"]
 homepage = "https://github.com/journeybyte/openidea-material-icon-theme"
 license = "MIT"

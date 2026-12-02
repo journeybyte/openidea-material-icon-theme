@@ -339,6 +339,7 @@ CASES = [
     (".env.local", "tune"),
     (".env.production.local", "tune"),
     ("config/.env.example", "tune"),
+    (".env.sentry-build-plugin", "sentry"),
     (".eslintrc.mjs", "eslint"),
     ("docker-compose.override.yml", "docker"),
     (".github/workflows/ci.yml", "github-actions-workflow"),

@@ -55,6 +55,11 @@
   "folderNames": {},
   "patterns": [
     {
+      "pattern": "(?:^|/)\\.env\\.sentry-build-plugin$",
+      "icon": "sentry",
+      "ignoreCase": true
+    },
+    {
       "pattern": "(?:^|/)\\.env$",
       "icon": "tune",
       "ignoreCase": true
