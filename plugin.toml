@@ -3,11 +3,12 @@
 # Data only: no wasm, no capabilities, no build step.
 id = "journeybyte.material-icon-theme"
 name = "Material Icon Theme"
-version = "5.40.0"
-description = "Material file and folder icons ported from the VS Code Material Icon Theme: 1256 icons covering 1391 extensions, 2156 file names and 4674 folder names."
+version = "5.40.1"
+description = "Material file and folder icons ported from the VS Code Material Icon Theme: 1256 icons, 1440 extensions, 1952 file names, 4649 folder names and 244 path/family rules."
 authors = ["Material Extensions", "OpenIDEA port"]
+homepage = "https://github.com/journeybyte/openidea-material-icon-theme"
 license = "MIT"
-change-notes = "5.40.0 — Initial port of upstream 5.40.0: full file, extension and folder icon set, light/dark variants kept as separate definitions."
+change-notes = "5.40.1 — Coverage pass over upstream 5.40.0: path-based names (.config/*, .github/workflows) kept as patterns instead of being dropped, .env / docker-compose / minified / tsconfig families, test-mock-migration folders, uni-app, mini-program and HarmonyOS file types, 54 light/dark variants, folderOpen and a settings page."
 icon = "icons/icon.svg"
 icon-dark = "icons/icon_dark.svg"
 engines.openidea = "^1.2"

@@ -22,7 +22,9 @@ except ModuleNotFoundError:  # pragma: no cover
     tomllib = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from generate import MAX_ICONS, MAX_MAPPINGS, MAX_SVG, ICON_ID_RE, sanitize_svg  # noqa: E402
+from generate import (  # noqa: E402
+    MAX_ICONS, MAX_MAPPINGS, MAX_SVG, ICON_ID_RE, pattern_error, sanitize_svg,
+)
 
 THEME_FIELDS = {
     "iconDefinitions", "file", "folder", "folderExpanded", "folderOpen",
@@ -120,12 +122,74 @@ def check_theme(root: Path, theme_path: Path, theme: dict) -> None:
                 warnings.append(f"icon {icon_id}: not sanitised ({p.name})")
 
     wanted = defs.keys()
+    for icon_id, decl in defs.items():
+        if isinstance(decl, dict):
+            unknown_keys = set(decl) - {"light", "dark"}
+            if unknown_keys:
+                err(f"icon {icon_id}: unknown variant keys {sorted(unknown_keys)}")
+            if "light" not in decl:
+                err(f"icon {icon_id}: a variant needs a light path")
     for key in ("file", "folder", "folderExpanded", "folderOpen"):
         icon = theme.get(key)
         if icon and icon not in wanted:
             err(f"{theme_path.name}: {key} references unknown icon {icon!r}")
 
-    mappings = 0
+    patterns = theme.get("patterns") or []
+    if not isinstance(patterns, list):
+        err(f"{theme_path.name}: patterns must be a list")
+        patterns = []
+    for rule in patterns:
+        if not isinstance(rule, dict):
+            err(f"{theme_path.name}: pattern rule must be an object")
+            continue
+        unknown_keys = set(rule) - {"pattern", "icon", "target", "path", "ignoreCase", "group", "openIcon"}
+        if unknown_keys:
+            err(f"pattern {rule.get('pattern')!r}: unknown fields {sorted(unknown_keys)}")
+        pattern, icon = rule.get("pattern"), rule.get("icon")
+        if not pattern or not icon:
+            err("pattern rule: pattern and icon are required")
+            continue
+        if icon not in wanted:
+            err(f"pattern {pattern!r}: unknown icon {icon!r}")
+        reason = pattern_error(pattern)
+        if reason:
+            err(f"pattern {pattern!r}: {reason}")
+        if rule.get("openIcon"):
+            if rule.get("target") != "folder":
+                err(f"pattern {pattern!r}: openIcon is only for folder patterns")
+            elif rule["openIcon"] not in wanted:
+                err(f"pattern {pattern!r}: unknown openIcon {rule['openIcon']!r}")
+
+    settings = theme.get("settings") or []
+    if not isinstance(settings, list):
+        err(f"{theme_path.name}: settings must be a list")
+        settings = []
+    options = {"hideFiles", "hideFolders", "hideUiIcons", "hidePsiIcons", "hollowFolders",
+               "groups", "choice", "accent", "monochrome", "saturation", "opacity", "iconSize", "rowHeight"}
+    for section in settings:
+        if not isinstance(section, dict):
+            err(f"{theme_path.name}: settings section must be an object")
+            continue
+        unknown_keys = set(section) - {"title", "items"}
+        if unknown_keys:
+            err(f"settings {section.get('title')!r}: unknown fields {sorted(unknown_keys)}")
+        if not str(section.get("title") or "").strip():
+            err("settings section: title is required")
+        for item in section.get("items") or []:
+            unknown_keys = set(item) - {"option", "invert", "label", "hint", "choice", "columns", "default"}
+            if unknown_keys:
+                err(f"settings {section.get('title')!r}: unknown item fields {sorted(unknown_keys)}")
+            option = item.get("option")
+            if option not in options:
+                err(f"settings: unknown option {option!r}")
+            if option == "choice" and not item.get("choice"):
+                err("settings: a choice item needs the choice id")
+            if option == "groups" and not 1 <= int(item.get("columns", 1)) <= 4:
+                err("settings: groups columns must be 1 to 4")
+            if option == "iconSize" and not 12 <= int(item.get("default", 16)) <= 32:
+                err("settings: iconSize default must be 12 to 32")
+
+    mappings = len(patterns)
     for key in ("fileExtensions", "fileNames", "folderNames"):
         table = theme.get(key) or {}
         mappings += len(table)
@@ -148,7 +212,8 @@ def check_theme(root: Path, theme_path: Path, theme: dict) -> None:
     print(f"theme {theme_path.relative_to(root)}: icons={len(defs)} "
           f"extensions={len(theme.get('fileExtensions') or {})} "
           f"fileNames={len(theme.get('fileNames') or {})} "
-          f"folderNames={len(theme.get('folderNames') or {})} mappings={mappings}")
+          f"folderNames={len(theme.get('folderNames') or {})} "
+          f"patterns={len(patterns)} mappings={mappings}")
     if svgs:
         print(f"  svg files on disk: {len(svgs)}")
 

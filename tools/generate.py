@@ -13,8 +13,14 @@ What changes compared with the VS Code file:
   * only fields OpenIDEA understands are kept; `folderNamesExpanded`,
     `rootFolder*`, `languageIds`, `light`, `highContrast` and
     `hidesExplorerArrows` are dropped (OpenIDEA has no equivalent),
+  * `_light` siblings become `{ "light": …, "dark": … }` icon variants, so the
+    IDE picks the right one for the current colour theme,
   * icon paths become `icons/files/<name>.svg` inside the package,
-  * keys containing `/` are dropped (OpenIDEA rejects them),
+  * keys containing `/` become `patterns` with `path: true` (OpenIDEA rejects
+    such keys but matches paths with a regex), so `.config/releaserc.yml` and
+    `github/workflows` keep their icons,
+  * `tools/extra.json` adds file types upstream has no mapping for
+    (uni-app, WeChat mini programs, HarmonyOS, …) and a few family rules,
   * every SVG is sanitised with the same allow-list OpenIDEA applies at
     install time, so `openidea-plugin check` cannot reject the package.
 """
@@ -185,7 +191,9 @@ def sanitize_svg(src: str, where: str = "") -> str:
 MAX_SVG = 64 << 10
 MAX_ICONS = 5000
 MAX_MAPPINGS = 20_000
+MAX_PATTERN_LEN = 512
 ICON_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+LIGHT_SUFFIX = "_light"
 
 # Fields OpenIDEA's `ThemeFile` accepts (serde deny_unknown_fields).
 DROP_TOP_LEVEL = {
@@ -194,11 +202,88 @@ DROP_TOP_LEVEL = {
     "rootFolder", "rootFolderExpanded",
 }
 
+# OpenIDEA refused patterns: lookaround, inline flags, named groups, \A/\z,
+# Unicode/POSIX classes and class set operations.
+UNSUPPORTED_PATTERN = ("\\A", "\\z", "\\Z", "\\p", "\\P", "[[:", "&&", "~~")
+RE_SPECIAL = re.compile(r"([.^$*+?()\[\]{}|\\])")
+
+
+def re_escape(text: str) -> str:
+    return RE_SPECIAL.sub(r"\\\1", text)
+
+
+# OpenIDEA scores a pattern by how many ways one name can match it
+# (crates/ide-host/src/plugins/icon_patterns.rs). A `*`/`+` over something that
+# is not a single literal or class counts as NAME_LEN, a bounded repeat counts
+# as (cost + 1) ** max, and anything above MAX_PATTERN_COST is refused because
+# it lets the matcher blow up on one file name.
+NAME_LEN = 256
+MAX_PATTERN_COST = 4 * NAME_LEN * NAME_LEN
+
+
+class RepeatedGroup(Exception):
+    """Raised for `(…)*` / `(…)+`, which OpenIDEA refuses outright."""
+
+
+def _pattern_cost(pattern: str) -> int:
+    from re import _parser as sre
+
+    def is_atom(item) -> bool:
+        # regex_syntax compiles `.` into a character class, so `.*` is accepted.
+        return item[0] in (sre.LITERAL, sre.NOT_LITERAL, sre.IN, sre.ANY)
+
+    def seq(items) -> int:
+        total = 1
+        for op, av in items:
+            total *= node(op, av)
+        return total
+
+    def node(op, av) -> int:
+        if op in (sre.LITERAL, sre.NOT_LITERAL, sre.IN, sre.ANY, sre.AT):
+            return 1
+        if op is sre.SUBPATTERN:
+            return seq(av[-1])
+        if op is sre.BRANCH:
+            return sum(seq(branch) for branch in av[1])
+        if op in (sre.MAX_REPEAT, sre.MIN_REPEAT):
+            _, high, sub = av
+            if high is sre.MAXREPEAT:
+                if len(sub) == 1 and is_atom(sub[0]):
+                    return NAME_LEN
+                raise RepeatedGroup(pattern)
+            return (seq(sub) + 1) ** min(high, 64)
+        raise ValueError(f"unsupported construct {op}")
+
+    return seq(list(sre.parse(pattern, 0)))
+
+
+def pattern_error(pattern: str) -> str | None:
+    """Return why OpenIDEA would refuse this pattern, or None."""
+    if len(pattern) > MAX_PATTERN_LEN:
+        return "too long"
+    for m in re.finditer(r"\(\?", pattern):
+        if not pattern[m.start() + 2:].startswith(":"):
+            return "inline flag, lookaround or named group"
+    for token in UNSUPPORTED_PATTERN:
+        if token in pattern:
+            return f"{token} is not supported"
+    try:
+        cost = _pattern_cost(pattern)
+    except RepeatedGroup:
+        return "a repeated group (`(…)*`, `(…)+`) is not supported"
+    except (ValueError, re.error) as exc:
+        return f"cannot be parsed: {exc}"
+    if cost > MAX_PATTERN_COST:
+        return "too complex: too many ways to match one name"
+    return None
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", required=True, help="unpacked vsix 'extension' directory")
     ap.add_argument("--out", default=Path(__file__).resolve().parent.parent, help="plugin root")
+    ap.add_argument("--extra", default=Path(__file__).resolve().parent / "extra.json",
+                    help="hand-maintained additions (default: tools/extra.json)")
     args = ap.parse_args()
 
     src = Path(args.src)
@@ -210,46 +295,86 @@ def main() -> int:
         return 1
 
     data = json.loads(theme_src.read_text(encoding="utf-8"))
-    defs_src: dict[str, dict] = data["iconDefinitions"]
+    defs_src: dict[str, object] = data["iconDefinitions"]
+    extra = json.loads(Path(args.extra).read_text(encoding="utf-8")) if Path(args.extra).exists() else {}
 
-    defs: dict[str, str] = {}
     files_dir = out / "icons" / "files"
     if files_dir.exists():
         shutil.rmtree(files_dir)
     files_dir.mkdir(parents=True)
 
-    written = 0
-    for icon_id, decl in defs_src.items():
-        if not ICON_ID_RE.match(icon_id) or icon_id.endswith("_dark"):
-            print(f"skip invalid icon id: {icon_id}", file=sys.stderr)
-            continue
+    # `_light` siblings become the light half of a {light, dark} variant.
+    light_of = {
+        icon[:-len(LIGHT_SUFFIX)]: icon
+        for icon in defs_src
+        if icon.endswith(LIGHT_SUFFIX) and icon[:-len(LIGHT_SUFFIX)] in defs_src
+    }
+
+    def write_svg(decl: object) -> str | None:
         path = decl["iconPath"] if isinstance(decl, dict) else decl
         svg_path = (icons_src / Path(path).name).resolve()
         if not svg_path.exists():
-            print(f"missing svg for {icon_id}: {svg_path}", file=sys.stderr)
-            continue
+            print(f"missing svg: {svg_path}", file=sys.stderr)
+            return None
         clean = sanitize_svg(svg_path.read_text(encoding="utf-8"), where=str(svg_path))
-        (files_dir / svg_path.name).write_text(clean, encoding="utf-8")
-        defs[icon_id] = f"icons/files/{svg_path.name}"
-        written += 1
+        (files_dir / svg_path.name).write_text(clean, encoding="utf-8", newline="")
+        return f"icons/files/{svg_path.name}"
 
-    def lower_map(raw: dict[str, str], what: str, strip_dot: bool = False) -> dict[str, str]:
+    defs: dict[str, object] = {}
+    variants = 0
+    for icon_id, decl in defs_src.items():
+        if icon_id.endswith(LIGHT_SUFFIX) and icon_id[:-len(LIGHT_SUFFIX)] in defs_src:
+            continue  # merged into its base icon
+        if not ICON_ID_RE.match(icon_id):
+            print(f"skip invalid icon id: {icon_id}", file=sys.stderr)
+            continue
+        dark = write_svg(decl)
+        if dark is None:
+            continue
+        light_id = light_of.get(icon_id)
+        if light_id:
+            light = write_svg(defs_src[light_id])
+            if light and light != dark:
+                defs[icon_id] = {"light": light, "dark": dark}
+                # Keep upstream's `_light` id as its own definition: the ids stay
+                # stable for anyone referencing them, and the icon count matches
+                # the upstream theme.
+                defs[light_id] = light
+                variants += 1
+                continue
+        defs[icon_id] = dark
+
+    path_patterns: list[dict[str, object]] = []
+    dropped = {"key": 0, "icon": 0}
+
+    def lower_map(raw: dict[str, str], what: str, strip_dot: bool = False,
+                  target: str = "file") -> dict[str, str]:
         kept: dict[str, str] = {}
-        dropped = 0
         for key, icon in raw.items():
             key = key.strip()
             if strip_dot:
                 key = key.lstrip(".")
-            key = key.lower()
-            if not key or "/" in key or "\\" in key:
-                dropped += 1
+            if icon not in defs:
+                dropped["icon"] += 1
                 continue
-            if icon in defs:
-                kept[key] = icon
-            else:
-                dropped += 1
-        if dropped:
-            print(f"{what}: dropped {dropped} unusable keys", file=sys.stderr)
+            if "/" in key or "\\" in key:
+                # OpenIDEA rejects path keys; match the same literal path instead.
+                literal = key.replace("\\", "/").strip("/").lower()
+                if literal:
+                    path_patterns.append({
+                        "pattern": f"(?:^|/){re_escape(literal)}$",
+                        "icon": icon,
+                        "target": target,
+                        "path": True,
+                        "ignoreCase": True,
+                    })
+                dropped["key"] += 1
+                continue
+            key = key.lower()
+            if not key:
+                dropped["key"] += 1
+                continue
+            kept[key] = icon
         return kept
 
     theme: dict[str, object] = {
@@ -257,24 +382,98 @@ def main() -> int:
         "file": data.get("file"),
         "folder": data.get("folder"),
         "folderExpanded": data.get("folderExpanded"),
+        "folderOpen": "folder-open" if "folder-open" in defs else None,
         "fileExtensions": lower_map(data.get("fileExtensions", {}), "fileExtensions", strip_dot=True),
         "fileNames": lower_map(data.get("fileNames", {}), "fileNames"),
-        "folderNames": lower_map(data.get("folderNames", {}), "folderNames"),
+        "folderNames": lower_map(data.get("folderNames", {}), "folderNames", target="folder"),
     }
+
+    # Hand-maintained additions; upstream mappings always win.
+    added = {"ext": 0, "name": 0, "folder": 0}
+    for key, icon in (extra.get("fileExtensions") or {}).items():
+        if icon in defs and key.lower() not in theme["fileExtensions"]:
+            theme["fileExtensions"][key.lower()] = icon
+            added["ext"] += 1
+    for key, icon in (extra.get("fileNames") or {}).items():
+        if icon in defs and key.lower() not in theme["fileNames"]:
+            theme["fileNames"][key.lower()] = icon
+            added["name"] += 1
+    for key, icon in (extra.get("folderNames") or {}).items():
+        if icon in defs and key.lower() not in theme["folderNames"]:
+            theme["folderNames"][key.lower()] = icon
+            added["folder"] += 1
+
+    patterns: list[dict[str, object]] = []
+    seen: set[tuple[str, str, bool]] = set()
+    refused: list[str] = []
+
+    def add_pattern(rule: dict[str, object], *, strict: bool = False) -> bool:
+        pattern = str(rule.get("pattern", ""))
+        icon = str(rule.get("icon", ""))
+        if not pattern or icon not in defs:
+            print(f"skip pattern (bad icon): {pattern}", file=sys.stderr)
+            return False
+        reason = pattern_error(pattern)
+        if reason:
+            print(f"skip pattern ({reason}): {pattern}", file=sys.stderr)
+            if strict:
+                refused.append(f"{reason}: {pattern}")
+            return False
+        target = str(rule.get("target", "file"))
+        path = bool(rule.get("path", False))
+        key = (pattern, target, path)
+        if key in seen:
+            return False
+        seen.add(key)
+        clean_rule: dict[str, object] = {"pattern": pattern, "icon": icon}
+        if target != "file":
+            clean_rule["target"] = target
+        if path:
+            clean_rule["path"] = True
+        if rule.get("ignoreCase"):
+            clean_rule["ignoreCase"] = True
+        open_icon = rule.get("openIcon")
+        if open_icon:
+            if str(open_icon) not in defs:
+                print(f"skip pattern (bad openIcon): {pattern}", file=sys.stderr)
+                return False
+            clean_rule["openIcon"] = open_icon
+        if rule.get("group"):
+            clean_rule["group"] = rule["group"]
+        patterns.append(clean_rule)
+        return True
+
+    for rule in extra.get("patterns") or []:
+        add_pattern(rule, strict=True)
+    for rule in sorted(path_patterns, key=lambda r: len(str(r["pattern"])), reverse=True):
+        add_pattern(rule)
+    if patterns:
+        theme["patterns"] = patterns
+    if extra.get("settings"):
+        theme["settings"] = extra["settings"]
+
     theme = {k: v for k, v in theme.items() if v is not None}
     for key in DROP_TOP_LEVEL:
         theme.pop(key, None)
 
-    mappings = sum(len(theme[k]) for k in ("fileExtensions", "fileNames", "folderNames"))
-    print(f"icons={written} extensions={len(theme['fileExtensions'])} "
-          f"fileNames={len(theme['fileNames'])} folderNames={len(theme['folderNames'])} "
-          f"mappings={mappings}")
-    if written > MAX_ICONS or mappings > MAX_MAPPINGS:
+    mappings = sum(len(theme[k]) for k in ("fileExtensions", "fileNames", "folderNames")) + len(patterns)
+    print(f"icons={len(defs)} (light/dark pairs={variants}) "
+          f"extensions={len(theme['fileExtensions'])} fileNames={len(theme['fileNames'])} "
+          f"folderNames={len(theme['folderNames'])} patterns={len(patterns)} mappings={mappings}")
+    print(f"added: +{added['ext']} extensions, +{added['name']} fileNames, +{added['folder']} folderNames")
+    print(f"path keys recovered as patterns: {dropped['key']} (unusable icons: {dropped['icon']})")
+    if len(defs) > MAX_ICONS or mappings > MAX_MAPPINGS:
         print("exceeds OpenIDEA limits", file=sys.stderr)
+        return 1
+    if refused:
+        print(f"{len(refused)} hand-written pattern(s) in tools/extra.json would be refused by OpenIDEA",
+              file=sys.stderr)
+        for line in refused:
+            print(f"  {line}", file=sys.stderr)
         return 1
 
     (out / "icons" / "theme.json").write_text(
-        json.dumps(theme, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8"
+        json.dumps(theme, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n"
     )
     print(f"wrote {out / 'icons' / 'theme.json'}")
     return 0

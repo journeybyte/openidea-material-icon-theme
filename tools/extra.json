@@ -1,0 +1,165 @@
+{
+  "_comment": "Hand-maintained additions on top of the upstream theme. Every icon id must exist in upstream's iconDefinitions; `patterns` use the Rust regex subset OpenIDEA accepts (no lookaround, no backreferences, no inline flags).",
+  "fileExtensions": {
+    "uvue": "vue",
+    "nvue": "vue",
+    "wxml": "html",
+    "swan": "html",
+    "wxss": "css",
+    "acss": "css",
+    "ttss": "css",
+    "ets": "typescript",
+    "hap": "android",
+    "aab": "android",
+    "map": "json",
+    "oiplugin": "zip",
+    "gitkeep": "git",
+    "keep": "git",
+    "pfb": "font",
+    "bcmap": "font",
+    "dylib": "dll",
+    "war": "jar",
+    "au": "audio",
+    "scpt": "applescript",
+    "x509": "certificate",
+    "der": "key",
+    "tss": "css",
+    "mhtml": "html",
+    "kit": "html",
+    "scaml": "html",
+    "h264": "video",
+    "viml": "vim",
+    "wast": "webassembly",
+    "rlib": "rust",
+    "tslint": "typescript",
+    "docm": "word",
+    "dotx": "word",
+    "ejson": "json",
+    "flow": "flow",
+    "haxe": "haxe",
+    "hxml": "haxe",
+    "julia": "julia",
+    "purescript": "purescript",
+    "puppet": "puppet",
+    "epp": "puppet",
+    "gy": "groovy",
+    "gdsl": "groovy",
+    "ktm": "kotlin",
+    "rabl": "ruby",
+    "sld": "scheme",
+    "sconstruct": "scons",
+    "swag": "swagger",
+    "texi": "tex"
+  },
+  "fileNames": {},
+  "folderNames": {},
+  "patterns": [
+    {
+      "pattern": "(?:^|/)\\.env$",
+      "icon": "tune",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "(?:^|/)\\.env\\.[\\w.-]*$",
+      "icon": "tune",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "^docker-compose(?:\\.[\\w-]+)?\\.ya?ml$",
+      "icon": "docker",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "^compose(?:\\.[\\w-]+)?\\.ya?ml$",
+      "icon": "docker",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "(?:^|/)\\.github/workflows/[^/]+\\.ya?ml$",
+      "icon": "github-actions-workflow",
+      "path": true,
+      "ignoreCase": true
+    },
+    {
+      "pattern": "(?:^|/)\\.gitea/workflows/[^/]+\\.ya?ml$",
+      "icon": "github-actions-workflow",
+      "path": true,
+      "ignoreCase": true
+    },
+    {
+      "pattern": "\\.min\\.(?:js|mjs|cjs)$",
+      "icon": "javascript",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "\\.min\\.css$",
+      "icon": "css",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "^tsconfig(?:\\.[\\w-]+)?\\.json$",
+      "icon": "tsconfig",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "^\\.eslintrc(?:\\.[\\w-]+)?$",
+      "icon": "eslint",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "^\\.prettierrc(?:\\.[\\w-]+)?$",
+      "icon": "prettier",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "^\\.stylelintrc(?:\\.[\\w-]+)?$",
+      "icon": "stylelint",
+      "ignoreCase": true
+    },
+    {
+      "pattern": "(?:^|/)(?:__tests__|tests?|specs?)$",
+      "icon": "folder-test",
+      "openIcon": "folder-test-open",
+      "target": "folder",
+      "path": true,
+      "ignoreCase": true
+    },
+    {
+      "pattern": "(?:^|/)(?:__mocks__|mocks?|fixtures?|__fixtures__)$",
+      "icon": "folder-mock",
+      "openIcon": "folder-mock-open",
+      "target": "folder",
+      "path": true,
+      "ignoreCase": true
+    },
+    {
+      "pattern": "(?:^|/)(?:migrations?|db/migrate)$",
+      "icon": "folder-migrations",
+      "openIcon": "folder-migrations-open",
+      "target": "folder",
+      "path": true,
+      "ignoreCase": true
+    }
+  ],
+  "settings": [
+    {
+      "title": "File and folder icons",
+      "items": [
+        {
+          "option": "hideFiles",
+          "invert": true,
+          "label": "Show file icons"
+        },
+        {
+          "option": "hideFolders",
+          "invert": true,
+          "label": "Show folder icons"
+        },
+        {
+          "option": "hollowFolders",
+          "label": "Use open icons for folders containing an open file"
+        }
+      ]
+    }
+  ]
+}
